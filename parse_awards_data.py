@@ -11,6 +11,7 @@ import pickle
 from datetime import datetime
 import re
 import glob
+from html import escape
 from openpyxl import Workbook
 from openpyxl.styles import PatternFill, Border, Side, Alignment
 from openpyxl.utils import get_column_letter
@@ -43,21 +44,42 @@ class TLCParserConfig:
     # LOAD FROM XML
     # -------------------------
     def load(self, filename):
+        # Raises ET.ParseError if the file is not valid XML, or ValueError if a
+        # 0/1 setting has some other value.
         tree = ET.parse(filename)
         root = tree.getroot()
 
+        def flag_setting(name, default):
+            # 0/1 setting; a blank value falls back to the default
+            text = (settings.findtext(name) or '').strip()
+            if text == '':
+                return default
+            if text not in ('0', '1'):
+                raise ValueError(f"{name} must be 0 or 1, but is set to '{text}'.")
+            return int(text)
+
+        def text_setting(name, default, blank_uses_default=False):
+            # A missing element uses the default. A blank element is kept blank (for settings
+            # where blank has a meaning, such as skipping an optional output file) unless
+            # blank_uses_default is set.
+            text = settings.findtext(name)
+            text = '' if text is None else text.strip()
+            if text == '' and (blank_uses_default or settings.find(name) is None):
+                return default
+            return text
+
         settings = root.find('Settings')
         if settings is not None:
-            self.skip_purchased_awards = int(settings.findtext('SkipPurchasedAwards', '1'))
-            self.skip_purchased_ranks = int(settings.findtext('SkipPurchasedRanks', '0'))
-            self.awards_cards_output_file = settings.findtext('AwardsCardsOutputFile', 'awards_detail_cards.html')
-            self.awards_program_output_file = settings.findtext('AwardsProgramOutputFile', 'awards_program.html')
-            self.awards_shopping_list = settings.findtext('AwardsShoppingList', '')
-            self.full_awards_output_file = settings.findtext('FullAwardsOutputFile', 'awards_full_listing.html')
-            self.merge_with_previous_data = int(settings.findtext('MergeWithPreviousData', '0'))
-            self.previous_data_file = settings.findtext('PreviousDataFile', '')
-            self.new_awards_cards_output_file = settings.findtext('NewAwardsCardsOutputFile', '')
-            self.new_awards_shopping_list = settings.findtext('NewAwardsShoppingList', 'temp_new_awards_shopping_list.xlsx')
+            self.skip_purchased_awards = flag_setting('SkipPurchasedAwards', 1)
+            self.skip_purchased_ranks = flag_setting('SkipPurchasedRanks', 0)
+            self.awards_cards_output_file = text_setting('AwardsCardsOutputFile', 'awards_detail_cards.html', True)
+            self.awards_program_output_file = text_setting('AwardsProgramOutputFile', 'awards_program.html', True)
+            self.awards_shopping_list = text_setting('AwardsShoppingList', '')
+            self.full_awards_output_file = text_setting('FullAwardsOutputFile', 'awards_full_listing.html')
+            self.merge_with_previous_data = flag_setting('MergeWithPreviousData', 0)
+            self.previous_data_file = text_setting('PreviousDataFile', '')
+            self.new_awards_cards_output_file = text_setting('NewAwardsCardsOutputFile', '')
+            self.new_awards_shopping_list = text_setting('NewAwardsShoppingList', 'temp_new_awards_shopping_list.xlsx')
 
         # Load badges
         self.badges = []
@@ -508,11 +530,11 @@ class COH_Report:
         # If both print_new and print_previous are false, write awards from new_awards list 
         #   only if the Trailman name was just read in the html file.
         def person_block(person, mark_purchased):
-            name = person["name"]
-            level = person["program_level"]
+            name = escape(person["name"])
+            level = escape(person["program_level"])
             if mark_purchased:
                 awards_rows = "".join(
-                    f"<tr><td>{a['award_name']}</td><td>{a['additional_data']}</td><td>{a['completion_date']}</td><td>{'X' if a['purchased'] else ''}</td></tr>"
+                    f"<tr><td>{escape(str(a['award_name']))}</td><td>{escape(str(a['additional_data']))}</td><td>{escape(str(a['completion_date']))}</td><td>{'X' if a['purchased'] else ''}</td></tr>"
                     for a in person["awards"]
                 )
                 return f"""
@@ -530,7 +552,7 @@ class COH_Report:
                 """
             else:
                 awards_rows = "".join(
-                    f"<tr><td>{a['award_name']}</td><td>{a['additional_data']}</td><td>{a['completion_date']}</td></tr>"
+                    f"<tr><td>{escape(str(a['award_name']))}</td><td>{escape(str(a['additional_data']))}</td><td>{escape(str(a['completion_date']))}</td></tr>"
                     for a in person["awards"]
                 )
                 return f"""
@@ -559,6 +581,7 @@ class COH_Report:
         html_template = f"""
         <html>
         <head>
+            <meta charset="utf-8">
             <style>
                 body {{
                     font-family: sans-serif;
@@ -655,8 +678,8 @@ class COH_Report:
     def generate_awards_program(self, output_file=None):
         # pass in '' for output_file to recalculate awards count without generating output file
         def wt_summary_block(person):
-            name = person["name"]
-            level = person["program_level"]
+            name = escape(person["name"])
+            level = escape(person["program_level"])
 
             # Group awards by the level at which they were earned, which may be lower than
             # the Trailman's current level (e.g. Fox awards listed for a Hawk Trailman).
@@ -714,21 +737,21 @@ class COH_Report:
             """
 
         def navadv_summary_block(person):
-            name = person["name"]
-            level = person["program_level"]
+            name = escape(person["name"])
+            level = escape(person["program_level"])
             
             award_str = ''
             matches = [entry for entry in person["awards"] if ('Ready (' in entry.get('additional_data')) 
                        or ('Horizon (' in entry.get('additional_data'))]
             for badge in matches:
                 award_name = badge['award_name'].split('(',maxsplit=1)[0].strip()
-                award_str = award_str + f'<tr><td>{award_name}</td></tr>'
+                award_str = award_str + f'<tr><td>{escape(award_name)}</td></tr>'
                 if not badge.get('purchased'):
                     self.award_count[award_name] += 1
             matches = [entry for entry in person["awards"] if ' Elective' in entry.get('additional_data')]
             for badge in matches:
                 award_name = badge['award_name']
-                award_str = award_str + f'<tr><td>{award_name}</td></tr>'
+                award_str = award_str + f'<tr><td>{escape(award_name)}</td></tr>'
                 if not badge.get('purchased'):
                     self.award_count[badge['additional_data']] += 1
             matches = [entry for entry in person["awards"] if 'Navigator Service Star' in entry.get('award_name')]
@@ -760,7 +783,7 @@ class COH_Report:
             for p in self.new_awards:
                 matches = [entry for entry in p["awards"] if rank in entry.get('award_name')]
                 if len(matches)>0:
-                    award_str = award_str + f'<tr><td>{p["name"]}</td></tr>'
+                    award_str = award_str + f'<tr><td>{escape(p["name"])}</td></tr>'
                     if not matches[0].get('purchased'):
                         self.award_count[rank] += 1
                         if 'Able' in rank:
@@ -788,7 +811,7 @@ class COH_Report:
             for p in self.new_awards:
                 matches = [entry for entry in p["awards"] if 'Worthy Life Award' in entry.get('award_name')]
                 if len(matches)>0 and p["program_level"] in levels:
-                    award_str = award_str + f'<tr><td>{p["name"]}</td><td>{p["program_level"]}</td></tr>'
+                    award_str = award_str + f'<tr><td>{escape(p["name"])}</td><td>{escape(p["program_level"])}</td></tr>'
                     if not matches[0].get('purchased'):
                         self.award_count['Worthy Life Award'] += 1
                         self.award_count['Worthy Life Cross'] += 1
@@ -811,7 +834,7 @@ class COH_Report:
             for p in self.new_awards:
                 matches = [entry for entry in p["awards"] if award_name in entry.get('award_name')]
                 if len(matches)>0:
-                    award_str = award_str + f'<tr><td>{p["name"]}</td></tr>'
+                    award_str = award_str + f'<tr><td>{escape(p["name"])}</td></tr>'
                     if not matches[0].get('purchased'):
                         self.award_count[award_name] += 1
             return f"""
@@ -846,6 +869,7 @@ class COH_Report:
         html_template = f"""
         <html>
         <head>
+            <meta charset="utf-8">
             <style>
                 body {{
                     font-family: sans-serif;
@@ -923,7 +947,7 @@ class COH_Report:
             </div>
 
             <div class="section page-break">
-                <h1>Navigator Awards</h2>
+                <h1>Navigator Awards</h1>
                 <div class="container">
                     {nav_blocks}
                 </div>
@@ -1059,7 +1083,16 @@ def main():
     settings_file = "TL_Awards_Parser_settings.xml"
     config = TLCParserConfig()
     if Path(settings_file).is_file():
-        config.load(settings_file)
+        try:
+            config.load(settings_file)
+        except (ET.ParseError, ValueError) as err:
+            messagebox.showerror(
+                "Settings File Error",
+                "There is a problem with the settings file:\n\n" + str(file_path / settings_file) +
+                "\n\n" + str(err) + "\n\nCorrect the file, or delete it to have a new one created "
+                "with default settings.\n\nNo output files were written.")
+            root.destroy()
+            return 1
 
     # When merging, locate the previous data file before parsing so that no
     # prompts are shown and no output files are written if the merge cannot be done.

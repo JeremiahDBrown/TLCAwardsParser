@@ -1,3 +1,4 @@
 build/*
 dist/*
 parse_awards_data.spec
+__pycache__/*
