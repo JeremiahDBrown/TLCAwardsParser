@@ -5,6 +5,7 @@ Created on Sun Dec 15 22:01:45 2024
 @author: JBrown
 """
 import os
+import sys
 from bs4 import BeautifulSoup
 import pickle
 from datetime import datetime
@@ -16,6 +17,7 @@ from openpyxl.utils import get_column_letter
 from tkinter import Tk
 from tkinter.filedialog import askopenfilename
 from tkinter.simpledialog import askstring
+from tkinter import messagebox
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
@@ -1037,15 +1039,42 @@ def main():
     root.withdraw()
     input_file_path = askopenfilename(title="Court of Honor Report File", filetypes=[("HTML Files",("*.htm","*.html"))])
     if not input_file_path:
-        return
+        root.destroy()
+        return 0
     file_path = Path(input_file_path).resolve().parent
     os.chdir(file_path)
-    
+
     settings_file = "TL_Awards_Parser_settings.xml"
     config = TLCParserConfig()
     if Path(settings_file).is_file():
         config.load(settings_file)
-    
+
+    # When merging, locate the previous data file before parsing so that no
+    # prompts are shown and no output files are written if the merge cannot be done.
+    previous_data_file = None
+    if config.get_merge_with_previous_data():
+        previous_data_file = config.get_previous_data_file()
+        if not previous_data_file:
+            previous_data_file = latest_data_file()
+            if previous_data_file is None:
+                messagebox.showerror(
+                    "Merge Not Possible",
+                    "MergeWithPreviousData is set to 1 in " + settings_file + ", but no previous "
+                    "data file (COH-data-YYYYMMDDHHMM.pkl) was found in:\n\n" + str(file_path) +
+                    "\n\nRun the parser on the original Court of Honor report in this folder first, "
+                    "or set MergeWithPreviousData to 0.\n\nNo output files were written.")
+                root.destroy()
+                return 1
+        elif not Path(previous_data_file).is_file():
+            messagebox.showerror(
+                "Merge Not Possible",
+                "The PreviousDataFile specified in " + settings_file + " was not found:\n\n" +
+                str(file_path / previous_data_file) +
+                "\n\nCorrect the file name, or leave PreviousDataFile blank to merge with the "
+                "most recent data file.\n\nNo output files were written.")
+            root.destroy()
+            return 1
+
     cohdata = COH_Report(input_file_path, config)
     
     if config.get_merge_with_previous_data():
@@ -1057,10 +1086,7 @@ def main():
         if config.get_new_awards_cards_output_file() is not None and config.get_new_awards_cards_output_file()!="":
             cohdata.generate_detailed_output(config.get_new_awards_cards_output_file(), False, False)
 
-        # now merge in old data (get latest pkl file if a specific file is not specified)
-        previous_data_file = config.get_previous_data_file()
-        if previous_data_file is None or previous_data_file=="":
-            previous_data_file = latest_data_file()
+        # now merge in old data (file located and verified above)
         cohdata.load_data(previous_data_file)
         
     # generate award output
@@ -1072,6 +1098,7 @@ def main():
     cohdata.save_data()
     config.write(settings_file)
     root.destroy()
+    return 0
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
