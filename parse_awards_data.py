@@ -230,6 +230,19 @@ class TLCParserConfig:
             f.write(pretty)
 
 class COH_Report:
+    WOODLAND_LEVELS = ('Fox', 'Hawk', 'Mountain Lion')
+    WOODLAND_LEVEL_COLORS = {'Fox': 'Bronze', 'Hawk': 'Silver', 'Mountain Lion': 'Gold'}
+
+    @staticmethod
+    def woodland_level(additional_data, default):
+        # TLC's additional data for Woodland Trails awards begins with the level at which
+        # the award was earned (e.g. 'Fox (Hobbies)'), which may differ from the Trailman's
+        # current program level if he moved up after earning it.
+        for level in COH_Report.WOODLAND_LEVELS:
+            if additional_data and additional_data.startswith(level):
+                return level
+        return default
+
     def __init__(self, infile=None, config=None):
         self.infile = infile
         self.config = config if config is not None else TLCParserConfig()
@@ -437,10 +450,11 @@ class COH_Report:
                                     branch_color = 'Green'
                                 case 'outdoor':
                                     branch_color = 'Blue'
+                            award_level = COH_Report.woodland_level(additional_data, program_level)
                             if 'Branch Pin' in award_name:
-                                additional_data = program_level + ' ' + branch_color + ' Branch Pin'
+                                additional_data = award_level + ' ' + branch_color + ' Branch Pin'
                             if 'Sylvan Star' in award_name:
-                                additional_data = program_level + ' ' + branch_color + ' Sylvan Star'
+                                additional_data = award_level + ' ' + branch_color + ' Sylvan Star'
                             # award_name = award_name.split('(')[0].strip()
                         
                         if new_award:
@@ -643,37 +657,35 @@ class COH_Report:
         def wt_summary_block(person):
             name = person["name"]
             level = person["program_level"]
-            match level:
-                case 'Fox':
-                    color = 'Bronze'
-                case 'Hawk':
-                    color = 'Silver'
-                case 'Mountain Lion':
-                    color = 'Gold'
-            
+
+            # Group awards by the level at which they were earned, which may be lower than
+            # the Trailman's current level (e.g. Fox awards listed for a Hawk Trailman).
+            def by_level(award_key):
+                matches = [entry for entry in person["awards"] if award_key in entry.get('award_name')]
+                for award_level in COH_Report.WOODLAND_LEVELS:
+                    level_matches = [entry for entry in matches
+                                     if COH_Report.woodland_level(entry.get('additional_data'), level) == award_level]
+                    if len(level_matches) > 0:
+                        yield award_level, level_matches
+
+            def unpurchased(matches):
+                return sum(1 for entry in matches if not entry.get('purchased'))
+
             award_str = ''
-            matches = [entry for entry in person["awards"] if 'Joining Award' in entry.get('award_name')]
-            if len(matches) > 0:
-                award_name = f'{level} Branch Patch'
+            for award_level, matches in by_level('Joining Award'):
+                award_name = f'{award_level} Branch Patch'
                 award_str = award_str + f'<tr><td>{award_name}</td></tr>'
-                if not matches[0].get('purchased'):
-                    self.award_count[award_name] += 1
-            matches = [entry for entry in person["awards"] if 'Forest Award' in entry.get('award_name')]
-            if len(matches) > 0:
-                award_name = f'{level} Forest Award'
+                self.award_count[award_name] += unpurchased(matches)
+            for award_level, matches in by_level('Forest Award'):
+                award_name = f'{award_level} Forest Award'
                 award_str = award_str + f'<tr><td>{award_name}</td></tr>'
-                if not matches[0].get('purchased'):
-                    self.award_count[award_name] += 1
-            matches = [entry for entry in person["awards"] if 'Branch Pin' in entry.get('award_name')]
-            if len(matches) > 0:
-                award_str = award_str + f'<tr><td>{len(matches)} {level} Branch Pins</td>'
-                count = sum(1 for entry in matches if not entry.get('purchased'))
-                self.award_count[f'{color} Branch Pins'] += count
-            matches = [entry for entry in person["awards"] if 'Sylvan Star' in entry.get('award_name')]
-            if len(matches) > 0:
-                award_str = award_str + f'<tr><td>{len(matches)} {level} Sylvan Star</td></tr>'
-                count = sum(1 for entry in matches if not entry.get('purchased'))
-                self.award_count[f'{color} Sylvan Stars'] += count
+                self.award_count[award_name] += unpurchased(matches)
+            for award_key in ('Branch Pin', 'Sylvan Star'):
+                for award_level, matches in by_level(award_key):
+                    plural = 's' if len(matches) > 1 else ''
+                    award_str = award_str + f'<tr><td>{len(matches)} {award_level} {award_key}{plural}</td></tr>'
+                    color = COH_Report.WOODLAND_LEVEL_COLORS[award_level]
+                    self.award_count[f'{color} {award_key}s'] += unpurchased(matches)
             matches = [entry for entry in person["awards"] if 'Fireguard' in entry.get('award_name')]
             if len(matches) > 0:
                 award_name = 'Fireguard'
